@@ -1,5 +1,105 @@
 # android-release
 
-The shared release workflow of the Android apps of mhc-works.
+The shared release workflow of the Android apps of mhc-works. A merged pull request with the label `release` brings the app, checked and signed, to the internal test of Google Play.
+
+New app? Start with [the first release](docs/first-release.md).
+
+## What it does
+
+| Job | Task | Secrets | Rights of the token |
+| --- | --- | --- | --- |
+| Check | Runs the check command of the app on the merge commit | none | read the code |
+| Build and sign | Sets the version, builds and signs the bundle, verifies it | upload key and its password | read the code |
+| Tag and publish | Sets the tag, uploads the bundle; never runs code of the app | service account | write the tag, read pull requests |
+
+If a job fails, the next one does not start.
+
+- **Trigger.** The workflow releases only a pull request that is merged into `main`, has the label `release` and comes from the same repository. Otherwise it skips all jobs.
+- **Version.** `versionName` is `YYYY.MM.DD.N` and `versionCode` is `YYMMDDNN`, with the date in Berlin. `N` counts the releases of the day by their `v*` tags.
+- **Verification.** The package name, the version and the signature of the bundle must match. The last job uploads only the bundle with the same SHA-256.
+- **Release notes.** The titles of the pull requests since the last tag, at most 500 characters.
+- **Without a service account.** The workflow sets the tag, keeps the signed bundle as the artifact `signed-release-bundle` and says so in the summary of the run. You upload the bundle by hand.
+
+## Use it in an app
+
+### 1. Read the version and the key in Gradle
+
+The build of the app reads these values. The module is `app`, the task is `bundleRelease`, and the JDK is 17.
+
+| Kind | Name | Holds |
+| --- | --- | --- |
+| Gradle property | `releaseVersionName` | for example `2026.12.28.1` |
+| Gradle property | `releaseVersionCode` | for example `26122801` |
+| Environment variable | `ANDROID_KEYSTORE_FILE` | path of the keystore; the file exists only while Gradle runs |
+| Environment variable | `ANDROID_KEYSTORE_PASSWORD` | password of the keystore and the key |
+
+### 2. Call the workflow
+
+Add `.github/workflows/release.yml` to the repository of the app:
+
+```yaml
+name: Release
+
+on:
+  pull_request:
+    types: [closed]
+    branches: [main]
+    # Optional: release only when the pull request changes the app.
+    paths: ['android/**', '!**/*.md']
+
+permissions: {}
+
+jobs:
+  release:
+    # The shared workflow checks the same again. Here it keeps other pull requests out of the concurrency group, where
+    # they could replace a waiting release.
+    if: >-
+      github.event.pull_request.merged == true
+      && github.event.pull_request.head.repo.full_name == github.repository
+      && contains(github.event.pull_request.labels.*.name, 'release')
+    # One release at a time, and never cancel a running one.
+    concurrency:
+      group: release
+      cancel-in-progress: false
+    # The most that a job of the shared workflow may get. Each job takes only its part.
+    permissions:
+      contents: write
+      pull-requests: read
+    uses: mhc-works/android-release/.github/workflows/release.yml@<full commit SHA> # main, YYYY-MM-DD
+    with:
+      package_name: com.example.notes
+      gradle_directory: android
+      check_command: scripts/check.sh
+      upload_key_sha256: <SHA-256 fingerprint of the upload key>
+      release_notes_language: en-US
+    secrets:
+      upload_keystore_base64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      upload_keystore_password: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      play_service_account_json: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+```
+
+Name the three secrets one by one. Never use `secrets: inherit`.
+
+| Input | Holds |
+| --- | --- |
+| `package_name` | Application ID of the app |
+| `gradle_directory` | Folder with `gradlew`, relative to the root of the repository; `.` for the root |
+| `check_command` | Check command of the app; it runs in the Gradle folder |
+| `upload_key_sha256` | Public fingerprint of the upload key, with or without colons |
+| `release_notes_language` | A language of the store listing, for example `de-DE` |
+
+## When a release fails
+
+| What failed | What to do |
+| --- | --- |
+| Check, or Build and sign | Nothing is published and no tag exists. For a passing problem, choose "Re-run failed jobs". Otherwise merge a fix with the label `release` |
+| The upload | The tag exists, so its number is used up. Choose "Re-run all jobs": the release gets a new number |
+| "a newer release is already tagged" | An old run cannot repeat after a newer release. Merge again with the label `release` |
+
+GitHub keeps only one waiting run in a concurrency group. A third release in a row replaces the second one. Its title still appears in the next release notes.
+
+## Work on this repository
+
+`tools/check.sh` runs every check and test. It needs JDK 17, Python 3 and the Android SDK (`ANDROID_HOME`, default `~/Android/Sdk`). See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 Licence: [AGPL-3.0-or-later](LICENSE).

@@ -1,0 +1,248 @@
+name: Release
+
+# The shared release of the Android apps: a merged PR with the label `release` reaches the internal test of Google Play.
+# README.md has the contract with the app and a complete caller. The caller sets the trigger, the path filter and the
+# concurrency group.
+on:
+  workflow_call:
+    inputs:
+      package_name:
+        description: Application ID of the app, for example com.example.notes
+        type: string
+        required: true
+      gradle_directory:
+        description: Folder with gradlew, relative to the root of the repository
+        type: string
+        required: true
+      check_command:
+        description: Check command of the app; it runs in the Gradle folder, without secrets
+        type: string
+        required: true
+      upload_key_sha256:
+        description: Public SHA-256 fingerprint of the certificate of the upload key
+        type: string
+        required: true
+      release_notes_language:
+        description: Language of the release notes as Google Play names it, for example de-DE
+        type: string
+        required: true
+    secrets:
+      upload_keystore_base64:
+        description: Keystore with the upload key, base64
+        required: true
+      upload_keystore_password:
+        description: Password of that keystore
+        required: true
+      play_service_account_json:
+        description: JSON key of the service account. Without it the bundle stays an artifact and nothing is uploaded.
+        required: false
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash # with pipefail, which the default shell of GitHub leaves out
+
+env:
+  BUNDLE_ARTIFACT: signed-release-bundle
+  BUNDLE_FILE: app-release.aab
+
+# The organisation requires every action pinned to a commit; the version is in the comment.
+jobs:
+  check:
+    name: Check
+    # The other jobs need this one, so they are skipped with it. A PR from a fork never releases.
+    if: >-
+      github.event_name == 'pull_request'
+      && github.event.action == 'closed'
+      && github.event.pull_request.merged == true
+      && github.event.pull_request.base.ref == 'main'
+      && github.event.pull_request.head.repo.full_name == github.repository
+      && contains(github.event.pull_request.labels.*.name, 'release')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+      - name: Check command of the app
+        working-directory: ${{ inputs.gradle_directory }}
+        env:
+          CHECK_COMMAND: ${{ inputs.check_command }}
+        run: bash -euo pipefail -c "$CHECK_COMMAND"
+
+  build:
+    name: Build and sign
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    outputs:
+      version_name: ${{ steps.version.outputs.version_name }}
+      version_code: ${{ steps.version.outputs.version_code }}
+      bundle_sha256: ${{ steps.verify.outputs.bundle_sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          path: app-repository
+          fetch-depth: 0 # the version counts the tags
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: android-release
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      # No cache: an unreviewed push to the PR could have written it, and this build holds the upload key.
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          cache-disabled: true
+      - name: Next version
+        id: version
+        working-directory: app-repository
+        run: |
+          # Captured first, so a failing tool fails the step.
+          version=$("$GITHUB_WORKSPACE/android-release/tools/release.py" next-version --release)
+          read -r version_name version_code <<< "$version"
+          echo "version_name=$version_name" >> "$GITHUB_OUTPUT"
+          echo "version_code=$version_code" >> "$GITHUB_OUTPUT"
+          echo "Version $version_name ($version_code)" >> "$GITHUB_STEP_SUMMARY"
+      - name: Build and sign the bundle
+        working-directory: app-repository/${{ inputs.gradle_directory }}
+        env:
+          KEYSTORE_BASE64: ${{ secrets.upload_keystore_base64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.upload_keystore_password }}
+          VERSION_NAME: ${{ steps.version.outputs.version_name }}
+          VERSION_CODE: ${{ steps.version.outputs.version_code }}
+        run: |
+          # The keystore is a file only during this step, outside the checkout and readable only by this user.
+          umask 077
+          export ANDROID_KEYSTORE_FILE="$RUNNER_TEMP/upload.jks"
+          trap 'rm -f "$ANDROID_KEYSTORE_FILE"' EXIT
+          printf '%s' "${KEYSTORE_BASE64:?the secret upload_keystore_base64 is empty}" | base64 -d > "$ANDROID_KEYSTORE_FILE"
+          unset KEYSTORE_BASE64
+          sh ./gradlew --no-daemon bundleRelease \
+            -PreleaseVersionName="$VERSION_NAME" -PreleaseVersionCode="$VERSION_CODE"
+      - name: Verify package name, version and signature
+        id: verify
+        env:
+          GRADLE_DIRECTORY: ${{ inputs.gradle_directory }}
+          PACKAGE_NAME: ${{ inputs.package_name }}
+          UPLOAD_KEY_SHA256: ${{ inputs.upload_key_sha256 }}
+          VERSION_NAME: ${{ steps.version.outputs.version_name }}
+          VERSION_CODE: ${{ steps.version.outputs.version_code }}
+        run: |
+          mv "app-repository/$GRADLE_DIRECTORY/app/build/outputs/bundle/release/app-release.aab" "$BUNDLE_FILE"
+          android-release/tools/fetch-bundletool.sh "$RUNNER_TEMP/bundletool.jar"
+          android-release/tools/check_bundle.py --bundletool="$RUNNER_TEMP/bundletool.jar" \
+            --package-name="$PACKAGE_NAME" --version-name="$VERSION_NAME" --version-code="$VERSION_CODE" \
+            --upload-key-sha256="$UPLOAD_KEY_SHA256" "$BUNDLE_FILE"
+          bundle_sha256=$(sha256sum "$BUNDLE_FILE" | cut -d ' ' -f 1)
+          echo "bundle_sha256=$bundle_sha256" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ env.BUNDLE_ARTIFACT }}
+          path: ${{ env.BUNDLE_FILE }}
+          if-no-files-found: error
+
+  # Never runs code of the app: this job may write to the repository and holds the service account.
+  publish:
+    name: Tag and publish
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write # the tag
+      pull-requests: read # the titles for the release notes
+    env:
+      # `if:` cannot read secrets themselves.
+      HAS_PLAY_SERVICE_ACCOUNT: ${{ secrets.play_service_account_json != '' }}
+      VERSION_NAME: ${{ needs.build.outputs.version_name }}
+      VERSION_CODE: ${{ needs.build.outputs.version_code }}
+    steps:
+      # Keeps the token in the git configuration: the tag is pushed with it.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          path: app-repository
+          fetch-depth: 0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: android-release
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ env.BUNDLE_ARTIFACT }}
+          path: bundle
+      - name: The bundle is the verified one
+        env:
+          BUNDLE_SHA256: ${{ needs.build.outputs.bundle_sha256 }}
+        run: echo "$BUNDLE_SHA256  bundle/$BUNDLE_FILE" | sha256sum --check --strict
+      # "Re-run failed jobs" repeats only this job. The number of the build may be taken by then.
+      - name: The version is still the next one
+        working-directory: app-repository
+        run: |
+          release_day=${VERSION_NAME%.*}
+          version=$("$GITHUB_WORKSPACE/android-release/tools/release.py" next-version --release --date "${release_day//./-}")
+          if [ "$version" != "$VERSION_NAME $VERSION_CODE" ]; then
+            echo "::error::Version $VERSION_NAME is already used. Choose \"Re-run all jobs\" for a new number."
+            exit 1
+          fi
+      # Before the tag: the notes are the PRs since the previous tag.
+      - name: Release notes
+        working-directory: app-repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # PRs merged while this run waited in the queue are not in this bundle.
+          MERGED_AT: ${{ github.event.pull_request.merged_at }}
+          NOTES_LANGUAGE: ${{ inputs.release_notes_language }}
+        run: |
+          if ! [[ $NOTES_LANGUAGE =~ ^[A-Za-z0-9-]+$ ]]; then
+            echo "::error::release_notes_language must look like de-DE"
+            exit 1
+          fi
+          mkdir "$GITHUB_WORKSPACE/whatsnew"
+          "$GITHUB_WORKSPACE/android-release/tools/release.py" notes --until "$MERGED_AT" \
+            > "$GITHUB_WORKSPACE/whatsnew/whatsnew-$NOTES_LANGUAGE"
+      # Before the upload, and also without a service account: whoever uploads the bundle by hand uses up its version
+      # code, and only the tag keeps the next run from taking the same one.
+      - name: Tag
+        working-directory: app-repository
+        run: |
+          git tag "v$VERSION_NAME"
+          timeout 60 git push origin "refs/tags/v$VERSION_NAME"
+      - name: Upload to the internal test of Google Play
+        if: env.HAS_PLAY_SERVICE_ACCOUNT == 'true'
+        uses: r0adkll/upload-google-play@e738b9dd8f2476ea806d921b64aacd24f34515a5 # v1.1.5
+        with:
+          serviceAccountJsonPlainText: ${{ secrets.play_service_account_json }}
+          packageName: ${{ inputs.package_name }}
+          releaseFiles: bundle/${{ env.BUNDLE_FILE }}
+          tracks: internal
+          status: completed
+          whatsNewDirectory: whatsnew
+      - name: Report that nothing was uploaded
+        if: env.HAS_PLAY_SERVICE_ACCOUNT != 'true'
+        run: |
+          echo "::warning title=Not uploaded to Google Play::The secret play_service_account_json is missing. Upload the artifact $BUNDLE_ARTIFACT by hand."
+          {
+            echo "## Not uploaded to Google Play"
+            echo "The secret \`play_service_account_json\` is missing, so version $VERSION_NAME ($VERSION_CODE) did not reach the testers."
+            echo "Download the artifact \`$BUNDLE_ARTIFACT\` of this run and upload it by hand in the Play Console, under \"Internal testing\"."
+          } >> "$GITHUB_STEP_SUMMARY"
