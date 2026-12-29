@@ -15,7 +15,7 @@ New app? Start with [the first release](docs/first-release.md).
 If a job fails, the next one does not start.
 
 - **Trigger.** The workflow releases only a pull request that is merged into `main`, has the label `release` and comes from the same repository. Otherwise it skips all jobs.
-- **Version.** `versionName` is `YYYY.MM.DD.N` and `versionCode` is `YYMMDDNN`, with the date in Berlin. `N` counts the releases of the day by their `v*` tags.
+- **Version.** `versionName` is `YYYY.MM.DD.N` and `versionCode` is `YYMMDDNN`, with the date in Berlin. `N` counts the releases of the day by their tags `vYYYY.MM.DD.N`; it ignores other tags.
 - **Verification.** The package name, the version and the signature of the bundle must match. The last job uploads only the bundle with the same SHA-256.
 - **Release notes.** The titles of the pull requests since the last tag, at most 500 characters.
 - **Without a service account.** The workflow sets the tag, keeps the signed bundle as the artifact `signed-release-bundle` and says so in the summary of the run. You upload the bundle by hand.
@@ -51,16 +51,15 @@ permissions: {}
 
 jobs:
   release:
-    # The shared workflow checks the same again. Here it keeps other pull requests out of the concurrency group, where
-    # they could replace a waiting release.
+    # The shared workflow checks the same again. Here it keeps other pull requests out of the queue.
     if: >-
       github.event.pull_request.merged == true
       && github.event.pull_request.head.repo.full_name == github.repository
       && contains(github.event.pull_request.labels.*.name, 'release')
-    # One release at a time, and never cancel a running one.
+    # One release at a time. The others wait in the order of their merges, and none is cancelled.
     concurrency:
       group: release
-      cancel-in-progress: false
+      queue: max
     # The most that a job of the shared workflow may get. Each job takes only its part.
     permissions:
       contents: write
@@ -96,7 +95,9 @@ Name the three secrets one by one. Never use `secrets: inherit`.
 | The upload | The tag exists, so its number is used up. Choose "Re-run all jobs": the release gets a new number |
 | "a newer release is already tagged" | An old run cannot repeat after a newer release. Merge again with the label `release` |
 
-GitHub keeps only one waiting run in a concurrency group. A third release in a row replaces the second one. Its title still appears in the next release notes.
+Keep `queue: max`. Without it GitHub keeps only one waiting run, so a third release in a row cancels the second one.
+
+If you merge a new release after a failed upload instead of repeating the run, its notes leave out the titles of the failed release.
 
 ## Work on this repository
 

@@ -108,7 +108,7 @@ class ReleaseWorkflowTest(unittest.TestCase):
         self.assertLess(JOBS["build"].index("check_bundle.py"), JOBS["build"].index("actions/upload-artifact@"))
 
     def test_publishing_checks_the_bundle_then_tags_then_uploads(self):
-        order = ["actions/download-artifact@", "sha256sum --check", "next-version --release",
+        order = ["actions/download-artifact@", "sha256sum --check", "release.py\" next-version",
                  "notes --until", "git push origin", "r0adkll/upload-google-play@"]
         positions = [JOBS["publish"].index(words) for words in order]
         self.assertEqual(positions, sorted(positions))

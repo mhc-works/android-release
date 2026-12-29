@@ -116,7 +116,7 @@ jobs:
         working-directory: app-repository
         run: |
           # Captured first, so a failing tool fails the step.
-          version=$("$GITHUB_WORKSPACE/android-release/tools/release.py" next-version --release)
+          version=$("$GITHUB_WORKSPACE/android-release/tools/release.py" next-version)
           read -r version_name version_code <<< "$version"
           echo "version_name=$version_name" >> "$GITHUB_OUTPUT"
           echo "version_code=$version_code" >> "$GITHUB_OUTPUT"
@@ -199,7 +199,7 @@ jobs:
         working-directory: app-repository
         run: |
           release_day=${VERSION_NAME%.*}
-          version=$("$GITHUB_WORKSPACE/android-release/tools/release.py" next-version --release --date "${release_day//./-}")
+          version=$("$GITHUB_WORKSPACE/android-release/tools/release.py" next-version --date "${release_day//./-}")
           if [ "$version" != "$VERSION_NAME $VERSION_CODE" ]; then
             echo "::error::Version $VERSION_NAME is already used. Choose \"Re-run all jobs\" for a new number."
             exit 1

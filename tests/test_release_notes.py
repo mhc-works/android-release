@@ -1,4 +1,4 @@
-"""tools/release.py notes prints the titles of the PRs merged into main since the last v* tag, one per line, at most
+"""tools/release.py notes prints the titles of the PRs merged into main since the last release tag before HEAD, one per line, at most
 500 characters, cut at a line end.
 
 The real tool runs in a temp git repository with a fake `gh` first on the PATH.
@@ -35,15 +35,20 @@ class ReleaseNotesTest(unittest.TestCase):
         fake_gh = self.fake_dir / "gh"
         fake_gh.write_text(FAKE_GH)
         fake_gh.chmod(0o755)
-        self.env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        self.env = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
         self.env.update(PATH=f"{self.fake_dir}{os.pathsep}{os.environ['PATH']}", FAKE_GH_DIR=str(self.fake_dir))
         subprocess.run(["git", "init", "-q"], cwd=self.repo, check=True, env=self.env)
 
     def commit_and_tag(self, tag):
+        """A release, and the merge after it that the next notes are for."""
+        self.commit_at_tag_time()
+        subprocess.run(["git", "tag", tag], cwd=self.repo, check=True, env=self.env)
+        self.commit_at_tag_time()
+
+    def commit_at_tag_time(self):
         commit_env = dict(self.env, GIT_COMMITTER_DATE=TAG_TIME, GIT_AUTHOR_DATE=TAG_TIME)
         subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q",
                         "--allow-empty", "-m", "base"], cwd=self.repo, check=True, env=commit_env)
-        subprocess.run(["git", "tag", tag], cwd=self.repo, check=True, env=self.env)
 
     def merged(self, *titles_and_times):
         answer = [{"title": title, "mergedAt": merged_at} for title, merged_at in titles_and_times]
@@ -88,7 +93,7 @@ class ReleaseNotesTest(unittest.TestCase):
 
     def test_the_release_pr_of_the_last_tag_is_not_repeated(self):
         self.commit_and_tag("v2026.11.20.1")
-        tag_commit = subprocess.run(["git", "rev-parse", "HEAD"], cwd=self.repo, capture_output=True, text=True,
+        tag_commit = subprocess.run(["git", "rev-parse", "HEAD~1"], cwd=self.repo, capture_output=True, text=True,
                                     check=True, env=self.env).stdout.strip()
         # GitHub's mergedAt is often a second or two after the merge commit's own time.
         answer = [{"title": "Already released", "mergedAt": "2026-11-20T10:00:02Z", "mergeCommit": {"oid": tag_commit}},
@@ -123,7 +128,29 @@ class ReleaseNotesTest(unittest.TestCase):
         result = self.notes()
         self.assertEqual((result.returncode, result.stdout), (0, "Improvements and fixes.\n"), result.stderr)
 
+    def test_a_rerun_after_a_failed_upload_keeps_the_notes(self):
+        self.commit_and_tag("v2026.11.20.1")
+        subprocess.run(["git", "tag", "v2026.11.21.1"], cwd=self.repo, check=True, env=self.env)
+        self.merged(("Fix the clock", "2026-11-21T09:00:00Z"))
+        self.assertEqual(self.notes().stdout, "Fix the clock\n")
+
+    def test_another_version_tag_does_not_start_the_notes(self):
+        self.commit_and_tag("v2026.11.20.1")
+        subprocess.run(["git", "tag", "v1.2.3"], cwd=self.repo, check=True, env=self.env)
+        self.commit_at_tag_time()
+        self.merged(("Fix the clock", "2026-11-21T09:00:00Z"))
+        self.notes()
+        self.assertIn("merged:>=2026-11-20T10:00:00Z", (self.fake_dir / "gh-args").read_text())
+        [release_commit, tagged_later] = [subprocess.run(["git", "rev-list", "-n", "1", tag], cwd=self.repo, text=True,
+                                          capture_output=True, check=True, env=self.env).stdout.strip()
+                                          for tag in ("v2026.11.20.1", "v1.2.3")]
+        answer = [{"title": "Released", "mergedAt": "2026-11-20T10:00:02Z", "mergeCommit": {"oid": release_commit}},
+                  {"title": "Not yet", "mergedAt": "2026-11-20T10:00:03Z", "mergeCommit": {"oid": tagged_later}}]
+        (self.fake_dir / "gh-answer.json").write_text(json.dumps(answer))
+        self.assertEqual(self.notes().stdout, "Not yet\n")
+
     def test_no_tag_yet_lists_every_merged_pr(self):
+        self.commit_at_tag_time()
         self.merged(("First", "2026-11-21T10:00:00Z"))
         self.assertEqual(self.notes().stdout, "First\n")
 

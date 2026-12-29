@@ -1,4 +1,4 @@
-"""tools/release.py next-version prints the next CalVer version from the date and the existing v* tags.
+"""tools/release.py next-version prints the next CalVer version from the date and the existing release tags.
 
 The real tool runs in a temp git repository with made-up tags and a fixed date.
 
@@ -19,10 +19,9 @@ class NextVersionTest(unittest.TestCase):
     def setUp(self):
         self.repo = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.repo, ignore_errors=True)
-        self.env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-        for command in (["init", "-q"], ["-c", "user.name=t", "-c", "user.email=t@example.com",
-                                          "commit", "-q", "--allow-empty", "-m", "base"]):
-            subprocess.run(["git", *command], cwd=self.repo, check=True, env=self.env)
+        self.env = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+        subprocess.run(["git", "init", "-q"], cwd=self.repo, check=True, env=self.env)
+        self.commit()
 
     def tag(self, *names):
         for name in names:
@@ -58,27 +57,24 @@ class NextVersionTest(unittest.TestCase):
     def test_a_release_after_the_newest_tag_is_allowed(self):
         self.tag("v2026.11.28.1")
         self.commit()
-        self.assertEqual(self.run_tool("--date", "2026-11-28", "--release").stdout, "2026.11.28.2 26112802\n")
+        self.assertEqual(self.run_tool("--date", "2026-11-28").stdout, "2026.11.28.2 26112802\n")
 
     def test_a_rerun_on_the_tagged_commit_is_allowed(self):
         self.tag("v2026.11.28.1")
-        self.assertEqual(self.run_tool("--date", "2026-11-28", "--release").returncode, 0)
+        self.assertEqual(self.run_tool("--date", "2026-11-28").returncode, 0)
 
     def test_a_stale_rerun_behind_a_newer_release_fails(self):
         subprocess.run(["git", "checkout", "-q", "-b", "newer"], cwd=self.repo, check=True, env=self.env)
         self.commit()
         self.tag("v2026.11.28.1")
         subprocess.run(["git", "checkout", "-q", "-"], cwd=self.repo, check=True, env=self.env)
-        result = self.run_tool("--date", "2026-11-28", "--release")
+        result = self.run_tool("--date", "2026-11-28")
         self.assertEqual((result.returncode, result.stdout), (1, ""))
         self.assertIn("newer release", result.stderr)
 
-    def test_without_release_a_stale_checkout_still_numbers(self):
-        subprocess.run(["git", "checkout", "-q", "-b", "newer"], cwd=self.repo, check=True, env=self.env)
-        self.commit()
-        self.tag("v2026.11.28.1")
-        subprocess.run(["git", "checkout", "-q", "-"], cwd=self.repo, check=True, env=self.env)
-        self.assertEqual(self.run_tool("--date", "2026-11-28").returncode, 0)
+    def test_other_version_tags_do_not_count(self):
+        self.tag("v1.2.3", "v9999.1.1")
+        self.assertEqual(self.next_version().stdout, "2026.11.28.1 26112801\n")
 
     def test_above_99_fails(self):
         self.tag("v2026.11.28.99")

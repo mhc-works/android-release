@@ -3,7 +3,9 @@
 The values that must be found are put together at run time, so this file passes the check itself.
 """
 from pathlib import Path
+import subprocess
 import sys
+import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -21,7 +23,9 @@ class ScanTextTest(unittest.TestCase):
                                     ("email address", "@".join(["person", ".".join(["somewhere", "de"])])),
                                     ("IP address", ".".join(["10", "1", "2", "3"])),
                                     ("MAC address", ":".join(["a4"] * 6)),
-                                    ("phone number", "+49" + "1" * 9)):
+                                    ("phone number", "+49" + "1" * 9),
+                                    ("IPv6 address", "2003" + ":e1:789a::"),
+                                    ("home path", "/home" + "/someone")):
             with self.subTest(kind):
                 self.assertEqual(self.scan(f"clean\nvalue {private_value} here"), [(2, kind)])
 
@@ -32,6 +36,18 @@ class ScanTextTest(unittest.TestCase):
         [(line, kind, what)] = check_public.scan_text("In Atlantis", check_public.Allowlist(""), ["atlantis"])
         self.assertEqual((line, kind), (1, "private term"))
         self.assertNotIn("atlantis", what.lower())
+
+    def test_the_output_names_place_and_kind_but_not_the_value(self):
+        # The logs of the CI are public.
+        private_host = ".".join(["nas", "somewhere", "de"])
+        with tempfile.NamedTemporaryFile("w", suffix=".md") as leaking_file:
+            leaking_file.write(f"see {private_host}\n")
+            leaking_file.flush()
+            checked = subprocess.run([ROOT / "tools" / "check_public.py", leaking_file.name], capture_output=True,
+                                     text=True, timeout=60)
+        self.assertEqual(checked.returncode, 1, checked.stderr)
+        self.assertIn(":1: host name", checked.stdout)
+        self.assertNotIn(private_host, checked.stdout + checked.stderr)
 
 
 if __name__ == "__main__":
