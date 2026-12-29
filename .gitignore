@@ -1,0 +1,28 @@
+# Private terms for tools/check_public.py: real host names, people's names, places. Never tracked.
+.private-terms
+
+# Secrets
+.env
+.env.*
+*service-account*.json
+
+# Signing keys and certificates
+*.jks
+*.keystore
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Bundles and downloaded tools
+*.aab
+*.apk
+*.jar
+.cache/
+
+# Local tooling
+.idea/
+.DS_Store
+__pycache__/
+.claude/worktrees/
+.claude/settings.local.json
