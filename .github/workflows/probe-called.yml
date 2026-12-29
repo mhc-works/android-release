@@ -1,0 +1,19 @@
+name: Probe (called)
+on:
+  workflow_call:
+    secrets:
+      PROBE_VALUE:
+        required: false
+permissions: {}
+jobs:
+  read:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: probe
+    steps:
+      - env:
+          PROBE_VALUE: ${{ secrets.PROBE_VALUE }}
+          RUN_REF: ${{ github.ref }}
+        run: |
+          echo "ref: $RUN_REF"
+          if [ -n "$PROBE_VALUE" ]; then echo "RESULT: environment secret is readable"; else echo "RESULT: environment secret is empty"; fi

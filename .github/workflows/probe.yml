@@ -1,0 +1,17 @@
+name: Probe
+# Throwaway: may a merged pull request read the secrets of an environment that only its base branch may use?
+on:
+  pull_request:
+    types: [opened, closed]
+    branches: [probe/base]
+permissions: {}
+jobs:
+  nothing-passed:
+    uses: ./.github/workflows/probe-called.yml
+  passed-by-name:
+    uses: ./.github/workflows/probe-called.yml
+    secrets:
+      PROBE_VALUE: ${{ secrets.PROBE_VALUE }}
+  inherited:
+    uses: ./.github/workflows/probe-called.yml
+    secrets: inherit
