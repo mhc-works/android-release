@@ -1,0 +1,64 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# pull_request, never pull_request_target: code from a fork gets no write access and no secrets.
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash # with pipefail
+
+jobs:
+  public-tree:
+    name: Nothing private, nothing secret
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GITLEAKS_VERSION: "8.30.1"
+      GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Private values in the files and in every commit message
+        env:
+          # A secret of the organisation, one private word per line. Empty on pull requests from forks; the patterns
+          # still run.
+          PRIVATE_TERMS: ${{ secrets.PDM_PRIVATE_TERMS }}
+        run: |
+          tools/check_public.py
+          tools/check_public.py --range HEAD
+      - name: Secrets in the files and the history
+        run: |
+          gitleaks_archive="$RUNNER_TEMP/gitleaks.tar.gz"
+          curl -sSfL --retry 3 --connect-timeout 15 --max-time 120 -o "$gitleaks_archive" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v$GITLEAKS_VERSION/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "$GITLEAKS_SHA256  $gitleaks_archive" | sha256sum --check --strict
+          tar -xzf "$gitleaks_archive" -C "$RUNNER_TEMP" gitleaks
+          "$RUNNER_TEMP/gitleaks" detect --redact --no-banner
+
+  tests:
+    name: Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      # The runner has the Android SDK (ANDROID_HOME) and shellcheck.
+      - run: tools/check.sh

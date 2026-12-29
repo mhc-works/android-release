@@ -1,0 +1,97 @@
+"""tools/release.py next-version prints the next CalVer version from the date and the existing release tags.
+
+The real tool runs in a temp git repository with made-up tags and a fixed date.
+
+Run from the repository root: python3 -m unittest discover -s tests -v
+"""
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class NextVersionTest(unittest.TestCase):
+    def setUp(self):
+        self.repo = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.repo, ignore_errors=True)
+        self.env = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+        subprocess.run(["git", "init", "-q"], cwd=self.repo, check=True, env=self.env)
+        self.commit()
+
+    def tag(self, *names):
+        for name in names:
+            subprocess.run(["git", "tag", name], cwd=self.repo, check=True, env=self.env)
+
+    def run_tool(self, *arguments):
+        return subprocess.run([sys.executable, str(ROOT / "tools" / "release.py"), "next-version", *arguments],
+                              cwd=self.repo, text=True, capture_output=True, timeout=60, env=self.env)
+
+    def next_version(self, date="2026-11-28"):
+        return self.run_tool("--date", date)
+
+    def test_first_release_of_a_day(self):
+        result = self.next_version()
+        self.assertEqual((result.returncode, result.stdout), (0, "2026.11.28.1 26112801\n"), result.stderr)
+
+    def test_second_release_of_the_same_day(self):
+        self.tag("v2026.11.28.1")
+        self.assertEqual(self.next_version().stdout, "2026.11.28.2 26112802\n")
+
+    def test_a_new_day_starts_at_one_again(self):
+        self.tag("v2026.11.28.1", "v2026.11.28.2")
+        self.assertEqual(self.next_version("2026-11-29").stdout, "2026.11.29.1 26112901\n")
+
+    def test_other_tags_are_ignored(self):
+        self.tag("v2026.11.27.5", "v2026.11.28.rc", "release-1")
+        self.assertEqual(self.next_version().stdout, "2026.11.28.1 26112801\n")
+
+    def commit(self):
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty",
+                        "-m", "next"], cwd=self.repo, check=True, env=self.env)
+
+    def test_a_release_after_the_newest_tag_is_allowed(self):
+        self.tag("v2026.11.28.1")
+        self.commit()
+        self.assertEqual(self.run_tool("--date", "2026-11-28").stdout, "2026.11.28.2 26112802\n")
+
+    def test_a_rerun_on_the_tagged_commit_is_allowed(self):
+        self.tag("v2026.11.28.1")
+        self.assertEqual(self.run_tool("--date", "2026-11-28").returncode, 0)
+
+    def test_a_stale_rerun_behind_a_newer_release_fails(self):
+        subprocess.run(["git", "checkout", "-q", "-b", "newer"], cwd=self.repo, check=True, env=self.env)
+        self.commit()
+        self.tag("v2026.11.28.1")
+        subprocess.run(["git", "checkout", "-q", "-"], cwd=self.repo, check=True, env=self.env)
+        result = self.run_tool("--date", "2026-11-28")
+        self.assertEqual((result.returncode, result.stdout), (1, ""))
+        self.assertIn("newer release", result.stderr)
+
+    def test_other_tags_do_not_count_even_when_higher_and_newer(self):
+        subprocess.run(["git", "checkout", "-q", "-b", "newer"], cwd=self.repo, check=True, env=self.env)
+        self.commit()
+        self.tag("v1.2.3", "v9999.1.1", "v2026.11.28.7-rc1")
+        subprocess.run(["git", "checkout", "-q", "-"], cwd=self.repo, check=True, env=self.env)
+        result = self.next_version()
+        self.assertEqual((result.returncode, result.stdout), (0, "2026.11.28.1 26112801\n"), result.stderr)
+
+    def test_above_99_fails(self):
+        self.tag("v2026.11.28.99")
+        result = self.next_version()
+        self.assertEqual((result.returncode, result.stdout), (1, ""))
+        self.assertIn("99", result.stderr)
+
+    def test_the_default_date_is_today_in_berlin(self):
+        today = subprocess.run(["date", "+%Y.%m.%d"], env={**self.env, "TZ": "Europe/Berlin"}, capture_output=True,
+                               text=True, check=True).stdout.strip()
+        self.env["TZ"] = "Pacific/Kiritimati"  # 12 or 13 hours ahead of Berlin
+        self.assertTrue(self.run_tool().stdout.startswith(f"{today}.1 "))
+
+
+if __name__ == "__main__":
+    unittest.main()
