@@ -15,8 +15,8 @@ New app? Start with [the first release](docs/first-release.md).
 
 If a job fails, the next one does not start.
 
-- **Trigger.** The workflow releases only a pull request that is merged into `main`, has the label `release` and comes from the same repository. Otherwise it skips the other jobs. It runs on the push to `main` that the merge causes.
-- **Secrets.** They belong in the environment `release` of the app repository, which admits only the branch `main`. A workflow on another branch or in an open pull request cannot read them. A pull request cannot read them after its merge either, so the trigger is the push.
+- **Trigger.** The workflow releases only a pull request that is merged into `main`, has the label `release` and comes from the same repository. Otherwise it skips the other jobs. A commit pushed to `main` without a pull request fails in the first job and never releases. The workflow runs on the push to `main` that the merge causes.
+- **Secrets.** They belong in the environment `release` of the app repository, which admits only the branch `main`. A workflow on another branch or in an open pull request cannot read them. A pull request cannot read them after its merge either, so the trigger is the push. The environment is only as strong as `main`: whoever may merge there can release, and the merged code sees the upload key.
 - **Version.** `versionName` is `YYYY.MM.DD.N` and `versionCode` is `YYMMDDNN`, with the date in Berlin. `N` counts the releases of the day by their tags `vYYYY.MM.DD.N`; it ignores other tags.
 - **Verification.** The package name, the version and the signature of the bundle must match, or the workflow sets no tag and uploads nothing. The last job verifies, because code of the app could manipulate the tools in the build job.
 - **Release notes.** The titles of the pull requests since the last tag, at most 500 characters.
@@ -90,6 +90,7 @@ Name the three secrets one by one. Never use `secrets: inherit`.
 
 | What failed | What to do |
 | --- | --- |
+| No run exists | A commit message of the pull request contains `[skip ci]` or a similar marker, or the path filter of the app left the change out. Merge again with the label `release` and without the marker |
 | The other jobs were skipped, the label was missing | Set the label `release` on the merged pull request and choose "Re-run all jobs" |
 | Look up the pull request | GitHub did not know the pull request of the commit yet. Choose "Re-run all jobs". After a direct push there is no pull request: ignore the failure |
 | Check, Build and sign, or the verification | Nothing is published and no tag exists. For a passing problem, choose "Re-run failed jobs". Otherwise merge a fix with the label `release` |

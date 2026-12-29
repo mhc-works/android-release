@@ -27,10 +27,10 @@ gh api -X PUT 'repos/{owner}/{repo}/environments/release' \
 gh api -X POST 'repos/{owner}/{repo}/environments/release/deployment-branch-policies' -f name=main -f type=branch
 ```
 
-This must show `main` and nothing else:
+This must show `branch main` and nothing else:
 
 ```bash
-gh api 'repos/{owner}/{repo}/environments/release/deployment-branch-policies' --jq '.branch_policies[].name'
+gh api 'repos/{owner}/{repo}/environments/release/deployment-branch-policies' --jq '.branch_policies[] | "\(.type) \(.name)"'
 ```
 
 Now store the key. Use the secret names that the repository already has.
@@ -40,7 +40,9 @@ base64 -w0 <folder>/upload.jks | gh secret set ANDROID_KEYSTORE_BASE64 --env rel
 gh secret set ANDROID_KEYSTORE_PASSWORD --env release   # asks for the password
 ```
 
-If the same names exist as secrets of the repository, delete those after the first release that succeeds. Any workflow on any branch can read them.
+The environment protects nothing if anybody can push to `main`. A ruleset of the repository must allow changes to `main` only through a pull request.
+
+If the same names exist as secrets of the repository, delete all of them, also the service account, after the first release that succeeds. Any workflow on any branch can read them. They also hide a missing secret of the environment, because GitHub then uses the one of the repository. `gh secret list` must not show the names any more. The next release proves that the environment has its own.
 
 Do not store the service account yet. Google Play accepts an upload by a service account only after the first upload by hand.
 

@@ -56,7 +56,7 @@ jobs:
     # The other jobs need this one, so they are skipped with it.
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10 # the retries of the lookup need up to 9.5 minutes
     permissions:
       contents: read
       pull-requests: read # the label
