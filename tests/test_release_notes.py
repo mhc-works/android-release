@@ -93,8 +93,7 @@ class ReleaseNotesTest(unittest.TestCase):
 
     def test_the_release_pr_of_the_last_tag_is_not_repeated(self):
         self.commit_and_tag("v2026.11.20.1")
-        tag_commit = subprocess.run(["git", "rev-parse", "HEAD~1"], cwd=self.repo, capture_output=True, text=True,
-                                    check=True, env=self.env).stdout.strip()
+        tag_commit = self.commit_of("v2026.11.20.1")
         # GitHub's mergedAt is often a second or two after the merge commit's own time.
         answer = [{"title": "Already released", "mergedAt": "2026-11-20T10:00:02Z", "mergeCommit": {"oid": tag_commit}},
                   {"title": "New", "mergedAt": "2026-11-20T10:00:03Z", "mergeCommit": {"oid": "1" * 40}}]
@@ -128,26 +127,27 @@ class ReleaseNotesTest(unittest.TestCase):
         result = self.notes()
         self.assertEqual((result.returncode, result.stdout), (0, "Improvements and fixes.\n"), result.stderr)
 
+    def commit_of(self, revision):
+        return subprocess.run(["git", "rev-list", "-n", "1", revision], cwd=self.repo, capture_output=True, text=True,
+                              check=True, env=self.env).stdout.strip()
+
+    def merged_at_head(self, title):
+        """GitHub's answer when HEAD is the merge of this PR."""
+        answer = [{"title": title, "mergedAt": "2026-11-20T10:00:02Z", "mergeCommit": {"oid": self.commit_of("HEAD")}}]
+        (self.fake_dir / "gh-answer.json").write_text(json.dumps(answer))
+
     def test_a_rerun_after_a_failed_upload_keeps_the_notes(self):
         self.commit_and_tag("v2026.11.20.1")
-        subprocess.run(["git", "tag", "v2026.11.21.1"], cwd=self.repo, check=True, env=self.env)
-        self.merged(("Fix the clock", "2026-11-21T09:00:00Z"))
+        self.merged_at_head("Fix the clock")
+        subprocess.run(["git", "tag", "v2026.11.20.2"], cwd=self.repo, check=True, env=self.env)  # the failed upload
         self.assertEqual(self.notes().stdout, "Fix the clock\n")
 
-    def test_another_version_tag_does_not_start_the_notes(self):
+    def test_another_tag_does_not_start_the_notes(self):
         self.commit_and_tag("v2026.11.20.1")
-        subprocess.run(["git", "tag", "v1.2.3"], cwd=self.repo, check=True, env=self.env)
+        self.merged_at_head("Not released yet")
+        subprocess.run(["git", "tag", "v9999.1.1"], cwd=self.repo, check=True, env=self.env)
         self.commit_at_tag_time()
-        self.merged(("Fix the clock", "2026-11-21T09:00:00Z"))
-        self.notes()
-        self.assertIn("merged:>=2026-11-20T10:00:00Z", (self.fake_dir / "gh-args").read_text())
-        [release_commit, tagged_later] = [subprocess.run(["git", "rev-list", "-n", "1", tag], cwd=self.repo, text=True,
-                                          capture_output=True, check=True, env=self.env).stdout.strip()
-                                          for tag in ("v2026.11.20.1", "v1.2.3")]
-        answer = [{"title": "Released", "mergedAt": "2026-11-20T10:00:02Z", "mergeCommit": {"oid": release_commit}},
-                  {"title": "Not yet", "mergedAt": "2026-11-20T10:00:03Z", "mergeCommit": {"oid": tagged_later}}]
-        (self.fake_dir / "gh-answer.json").write_text(json.dumps(answer))
-        self.assertEqual(self.notes().stdout, "Not yet\n")
+        self.assertEqual(self.notes().stdout, "Not released yet\n")
 
     def test_no_tag_yet_lists_every_merged_pr(self):
         self.commit_at_tag_time()

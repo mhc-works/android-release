@@ -20,6 +20,7 @@ characters (Play's limit). With --until it lists only those merged at or before 
 import argparse
 import datetime
 import json
+import re
 import subprocess
 import sys
 import time
@@ -36,7 +37,7 @@ GIT_TIMEOUT_SECONDS = 30
 MAX_PULL_REQUESTS = 100
 
 # Only vYYYY.MM.DD.N: an app repository may have other tags, such as v1.2.3 for a server.
-RELEASE_TAG_GLOB = "v[0-9][0-9][0-9][0-9].[0-9][0-9].[0-9][0-9].[0-9]*"
+RELEASE_TAG = re.compile(r"v\d{4}\.\d{2}\.\d{2}\.\d+")
 
 
 def git(*arguments):
@@ -46,13 +47,14 @@ def git(*arguments):
 
 def release_tags(*selection):
     """The release tags that `git tag` selects, newest first."""
-    return git("tag", "--list", RELEASE_TAG_GLOB, "--sort=-v:refname", *selection).split()
+    tags = git("tag", "--list", "--sort=-v:refname", *selection).split()
+    return [tag for tag in tags if RELEASE_TAG.fullmatch(tag)]
 
 
 def next_version(day):
     day_prefix = f"v{day:%Y.%m.%d}."
     taken = [int(tag.removeprefix(day_prefix)) for tag in release_tags()
-             if tag.startswith(day_prefix) and tag.removeprefix(day_prefix).isdigit()]
+             if tag.startswith(day_prefix)]
     number = max(taken, default=0) + 1
     if number > MAX_RELEASES_PER_DAY:
         sys.exit(f"release.py: {day:%Y-%m-%d} already has {MAX_RELEASES_PER_DAY} releases; wait for tomorrow")

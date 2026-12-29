@@ -45,7 +45,7 @@ defaults:
 
 env:
   BUNDLE_ARTIFACT: signed-release-bundle
-  BUNDLE_FILE: app-release.aab
+  BUNDLE_FILE: app-release.aab # the name that Gradle gives it
 
 # The organisation requires every action pinned to a commit; the version is in the comment.
 jobs:
@@ -89,7 +89,6 @@ jobs:
     outputs:
       version_name: ${{ steps.version.outputs.version_name }}
       version_code: ${{ steps.version.outputs.version_code }}
-      bundle_sha256: ${{ steps.verify.outputs.bundle_sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -137,31 +136,15 @@ jobs:
           unset KEYSTORE_BASE64
           sh ./gradlew --no-daemon bundleRelease \
             -PreleaseVersionName="$VERSION_NAME" -PreleaseVersionCode="$VERSION_CODE"
-      - name: Verify package name, version and signature
-        id: verify
-        env:
-          GRADLE_DIRECTORY: ${{ inputs.gradle_directory }}
-          PACKAGE_NAME: ${{ inputs.package_name }}
-          UPLOAD_KEY_SHA256: ${{ inputs.upload_key_sha256 }}
-          VERSION_NAME: ${{ steps.version.outputs.version_name }}
-          VERSION_CODE: ${{ steps.version.outputs.version_code }}
-        run: |
-          mv "app-repository/$GRADLE_DIRECTORY/app/build/outputs/bundle/release/app-release.aab" "$BUNDLE_FILE"
-          android-release/tools/fetch-bundletool.sh "$RUNNER_TEMP/bundletool.jar"
-          android-release/tools/check_bundle.py --bundletool="$RUNNER_TEMP/bundletool.jar" \
-            --package-name="$PACKAGE_NAME" --version-name="$VERSION_NAME" --version-code="$VERSION_CODE" \
-            --upload-key-sha256="$UPLOAD_KEY_SHA256" "$BUNDLE_FILE"
-          bundle_sha256=$(sha256sum "$BUNDLE_FILE" | cut -d ' ' -f 1)
-          echo "bundle_sha256=$bundle_sha256" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ env.BUNDLE_ARTIFACT }}
-          path: ${{ env.BUNDLE_FILE }}
+          path: app-repository/${{ inputs.gradle_directory }}/app/build/outputs/bundle/release/${{ env.BUNDLE_FILE }}
           if-no-files-found: error
 
   # Never runs code of the app: this job may write to the repository and holds the service account.
   publish:
-    name: Tag and publish
+    name: Verify, tag and publish
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -174,26 +157,36 @@ jobs:
       VERSION_NAME: ${{ needs.build.outputs.version_name }}
       VERSION_CODE: ${{ needs.build.outputs.version_code }}
     steps:
-      # Keeps the token in the git configuration: the tag is pushed with it.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.merge_commit_sha }}
           path: app-repository
-          fetch-depth: 0
+          fetch-depth: 0 # the version counts the tags
+          persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ job.workflow_repository }}
           ref: ${{ job.workflow_sha }}
           path: android-release
           persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ env.BUNDLE_ARTIFACT }}
           path: bundle
-      - name: The bundle is the verified one
+      # Here and not in the build job: there, code of the app could replace the tools that verify.
+      - name: Verify package name, version and signature
         env:
-          BUNDLE_SHA256: ${{ needs.build.outputs.bundle_sha256 }}
-        run: echo "$BUNDLE_SHA256  bundle/$BUNDLE_FILE" | sha256sum --check --strict
+          PACKAGE_NAME: ${{ inputs.package_name }}
+          UPLOAD_KEY_SHA256: ${{ inputs.upload_key_sha256 }}
+        run: |
+          android-release/tools/fetch-bundletool.sh "$RUNNER_TEMP/bundletool.jar"
+          android-release/tools/check_bundle.py --bundletool="$RUNNER_TEMP/bundletool.jar" \
+            --package-name="$PACKAGE_NAME" --version-name="$VERSION_NAME" --version-code="$VERSION_CODE" \
+            --upload-key-sha256="$UPLOAD_KEY_SHA256" "bundle/$BUNDLE_FILE"
       # "Re-run failed jobs" repeats only this job. The number of the build may be taken by then.
       - name: The version is still the next one
         working-directory: app-repository
@@ -224,9 +217,11 @@ jobs:
       # code, and only the tag keeps the next run from taking the same one.
       - name: Tag
         working-directory: app-repository
+        env:
+          GH_TOKEN: ${{ github.token }} # only this step may write to the repository
         run: |
           git tag "v$VERSION_NAME"
-          timeout 60 git push origin "refs/tags/v$VERSION_NAME"
+          timeout 60 git -c credential.helper='!gh auth git-credential' push origin "refs/tags/v$VERSION_NAME"
       - name: Upload to the internal test of Google Play
         if: env.HAS_PLAY_SERVICE_ACCOUNT == 'true'
         uses: r0adkll/upload-google-play@e738b9dd8f2476ea806d921b64aacd24f34515a5 # v1.1.5

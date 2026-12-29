@@ -72,9 +72,13 @@ class NextVersionTest(unittest.TestCase):
         self.assertEqual((result.returncode, result.stdout), (1, ""))
         self.assertIn("newer release", result.stderr)
 
-    def test_other_version_tags_do_not_count(self):
-        self.tag("v1.2.3", "v9999.1.1")
-        self.assertEqual(self.next_version().stdout, "2026.11.28.1 26112801\n")
+    def test_other_tags_do_not_count_even_when_higher_and_newer(self):
+        subprocess.run(["git", "checkout", "-q", "-b", "newer"], cwd=self.repo, check=True, env=self.env)
+        self.commit()
+        self.tag("v1.2.3", "v9999.1.1", "v2026.11.28.7-rc1")
+        subprocess.run(["git", "checkout", "-q", "-"], cwd=self.repo, check=True, env=self.env)
+        result = self.next_version()
+        self.assertEqual((result.returncode, result.stdout), (0, "2026.11.28.1 26112801\n"), result.stderr)
 
     def test_above_99_fails(self):
         self.tag("v2026.11.28.99")

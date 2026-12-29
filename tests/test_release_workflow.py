@@ -1,5 +1,5 @@
 """The shared workflow (.github/workflows/release.yml) gives each job only the secrets and rights it needs, refuses
-everything but a merged and labelled PR of the same repository, and publishes only the bundle that was checked.
+everything but a merged and labelled PR of the same repository, and publishes only a verified bundle.
 
 The files are read as text: the standard library has no YAML parser, and the checks are about words in the file.
 """
@@ -86,11 +86,11 @@ class ReleaseWorkflowTest(unittest.TestCase):
                          ["      contents: write", "      pull-requests: read"])
 
     def test_the_publish_job_runs_no_code_of_the_app(self):
-        for words in ("gradle", "check_command", "setup-java"):
+        for words in ("gradle", "check_command"):
             self.assertNotIn(words, JOBS["publish"])
 
-    def test_no_token_stays_on_disk_where_code_of_the_app_runs(self):
-        for job in ("check", "build"):
+    def test_no_checkout_leaves_the_token_on_disk(self):
+        for job in JOBS:
             checkouts = [step for step in steps_of(JOBS[job]) if "actions/checkout@" in step]
             self.assertTrue(checkouts)
             for checkout in checkouts:
@@ -104,18 +104,18 @@ class ReleaseWorkflowTest(unittest.TestCase):
         self.assertIn('ANDROID_KEYSTORE_FILE="$RUNNER_TEMP/', signing_step)
         self.assertLess(signing_step.index("trap 'rm -f"), signing_step.index("base64 -d"))
 
-    def test_the_bundle_is_checked_before_it_leaves_the_build_job(self):
-        self.assertLess(JOBS["build"].index("check_bundle.py"), JOBS["build"].index("actions/upload-artifact@"))
+    def test_the_bundle_is_verified_where_no_code_of_the_app_can_change_the_tools(self):
+        self.assertNotIn("check_bundle.py", JOBS["build"])
+        self.assertIn("check_bundle.py", JOBS["publish"])
 
-    def test_publishing_checks_the_bundle_then_tags_then_uploads(self):
-        order = ["actions/download-artifact@", "sha256sum --check", "release.py\" next-version",
-                 "notes --until", "git push origin", "r0adkll/upload-google-play@"]
+    def test_publishing_verifies_the_bundle_then_tags_then_uploads(self):
+        order = ["actions/download-artifact@", "check_bundle.py", "release.py\" next-version",
+                 "notes --until", "push origin", "r0adkll/upload-google-play@"]
         positions = [JOBS["publish"].index(words) for words in order]
         self.assertEqual(positions, sorted(positions))
-        self.assertIn("BUNDLE_SHA256: ${{ needs.build.outputs.bundle_sha256 }}", JOBS["publish"])
 
     def test_the_tag_is_set_also_without_a_service_account(self):
-        self.assertNotRegex(step_with(JOBS["publish"], "git push origin"), r"(?m)^        if:")
+        self.assertNotRegex(step_with(JOBS["publish"], "push origin"), r"(?m)^        if:")
 
     def test_the_upload_goes_to_the_internal_track(self):
         self.assertIn("          tracks: internal\n", step_with(JOBS["publish"], "r0adkll/upload-google-play"))

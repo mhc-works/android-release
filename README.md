@@ -9,16 +9,16 @@ New app? Start with [the first release](docs/first-release.md).
 | Job | Task | Secrets | Rights of the token |
 | --- | --- | --- | --- |
 | Check | Runs the check command of the app on the merge commit | none | read the code |
-| Build and sign | Sets the version, builds and signs the bundle, verifies it | upload key and its password | read the code |
-| Tag and publish | Sets the tag, uploads the bundle; never runs code of the app | service account | write the tag, read pull requests |
+| Build and sign | Sets the version, builds and signs the bundle | upload key and its password | read the code |
+| Verify, tag and publish | Verifies the bundle, sets the tag, uploads the bundle; never runs code of the app | service account | write the tag, read pull requests |
 
 If a job fails, the next one does not start.
 
 - **Trigger.** The workflow releases only a pull request that is merged into `main`, has the label `release` and comes from the same repository. Otherwise it skips all jobs.
 - **Version.** `versionName` is `YYYY.MM.DD.N` and `versionCode` is `YYMMDDNN`, with the date in Berlin. `N` counts the releases of the day by their tags `vYYYY.MM.DD.N`; it ignores other tags.
-- **Verification.** The package name, the version and the signature of the bundle must match. The last job uploads only the bundle with the same SHA-256.
+- **Verification.** The package name, the version and the signature of the bundle must match, or the workflow sets no tag and uploads nothing. The last job verifies, because code of the app could manipulate the tools in the build job.
 - **Release notes.** The titles of the pull requests since the last tag, at most 500 characters.
-- **Without a service account.** The workflow sets the tag, keeps the signed bundle as the artifact `signed-release-bundle` and says so in the summary of the run. You upload the bundle by hand.
+- **Without a service account.** The workflow sets the tag, keeps the signed bundle as the artifact `signed-release-bundle` and says so in the summary of the run. You upload the bundle by hand, but only from a green run: the artifact of a failed run is not verified.
 
 ## Use it in an app
 
@@ -91,7 +91,7 @@ Name the three secrets one by one. Never use `secrets: inherit`.
 
 | What failed | What to do |
 | --- | --- |
-| Check, or Build and sign | Nothing is published and no tag exists. For a passing problem, choose "Re-run failed jobs". Otherwise merge a fix with the label `release` |
+| Check, Build and sign, or the verification | Nothing is published and no tag exists. For a passing problem, choose "Re-run failed jobs". Otherwise merge a fix with the label `release` |
 | The upload | The tag exists, so its number is used up. Choose "Re-run all jobs": the release gets a new number |
 | "a newer release is already tagged" | An old run cannot repeat after a newer release. Merge again with the label `release` |
 
