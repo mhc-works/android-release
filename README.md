@@ -90,8 +90,8 @@ Name the three secrets one by one. Never use `secrets: inherit`.
 
 | What failed | What to do |
 | --- | --- |
-| Nothing ran, the label was missing | Set the label `release` on the merged pull request and choose "Re-run all jobs" |
-| Look up the pull request | GitHub did not know the pull request of the commit yet. Choose "Re-run all jobs" |
+| The other jobs were skipped, the label was missing | Set the label `release` on the merged pull request and choose "Re-run all jobs" |
+| Look up the pull request | GitHub did not know the pull request of the commit yet. Choose "Re-run all jobs". After a direct push there is no pull request: ignore the failure |
 | Check, Build and sign, or the verification | Nothing is published and no tag exists. For a passing problem, choose "Re-run failed jobs". Otherwise merge a fix with the label `release` |
 | The upload | The tag exists, so its number is used up. Choose "Re-run all jobs": the release gets a new number |
 | "a newer release is already tagged" | An old run cannot repeat after a newer release. Merge again with the label `release` |

@@ -19,7 +19,7 @@ Back up the file and its password off this computer.
 
 ## 2. Store the upload key as secrets
 
-The secrets belong in the environment `release`, which admits only the branch `main`. Run this in a clone of the app. It is safe to run the first command twice; if the branch exists already, the second one answers with an error that you can ignore.
+The secrets belong in the environment `release`, which admits only the branch `main`. Run this in a clone of the app. You can safely repeat both commands.
 
 ```bash
 gh api -X PUT 'repos/{owner}/{repo}/environments/release' \

@@ -5,7 +5,7 @@
     release.py notes [--until ISO_TIME]
     release.py release-merge-time --repository OWNER/NAME --commit SHA
 
-Run it inside the git repository of the app.
+Run next-version and notes inside the git repository of the app; release-merge-time runs anywhere.
 
 next-version prints "<version name> <version code>", for example "2026.11.28.1 26112801": the name is
 YYYY.MM.DD.N (Europe/Berlin date, N the day's running number from the existing release tags, vYYYY.MM.DD.N), the code
@@ -40,6 +40,7 @@ GH_READ_ATTEMPTS = 3
 GH_TIMEOUT_SECONDS = 60
 GIT_TIMEOUT_SECONDS = 30
 MAX_PULL_REQUESTS = 100
+RELEASE_BRANCH = "main"
 RELEASE_LABEL = "release"
 # GitHub can need a moment after the merge until it links the commit to its PR.
 PULL_REQUEST_LOOKUP_DELAYS_SECONDS = (5, 15)
@@ -94,7 +95,7 @@ def read_from_gh(*arguments):
 
 def merged_pull_requests(gh_search_arguments):
     """The merged PRs into main as gh lists them."""
-    return read_from_gh("pr", "list", "--state", "merged", "--base", "main", "--limit", str(MAX_PULL_REQUESTS),
+    return read_from_gh("pr", "list", "--state", "merged", "--base", RELEASE_BRANCH, "--limit", str(MAX_PULL_REQUESTS),
                         "--json", "title,mergedAt,mergeCommit", *gh_search_arguments)
 
 
@@ -111,7 +112,7 @@ def pull_request_merged_as(repository, commit):
 def release_merge_time(repository, commit):
     pull_request = pull_request_merged_as(repository, commit)
     head_repository = pull_request["head"]["repo"] or {}  # null when the fork is deleted
-    releases = (pull_request["base"]["ref"] == "main" and head_repository.get("full_name") == repository
+    releases = (pull_request["base"]["ref"] == RELEASE_BRANCH and head_repository.get("full_name") == repository
                 and RELEASE_LABEL in [label["name"] for label in pull_request["labels"]])
     return pull_request["merged_at"] if releases else ""
 
