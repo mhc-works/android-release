@@ -3,6 +3,8 @@ name: Release
 # The shared release of the Android apps: a merged PR with the label `release` reaches the internal test of Google Play.
 # README.md has the contract with the app and a complete caller. The caller sets the trigger, the path filter and the
 # concurrency group.
+# The trigger is the push to `main`, not the closed PR: GitHub counts a run of a PR as refs/pull/N/merge, also after the
+# merge, and the environment with the secrets admits only `main`.
 on:
   workflow_call:
     inputs:
@@ -49,16 +51,37 @@ env:
 
 # The organisation requires every action pinned to a commit; the version is in the comment.
 jobs:
+  lookup:
+    name: Look up the pull request
+    # The other jobs need this one, so they are skipped with it.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read # the label
+    outputs:
+      merged_at: ${{ steps.pull_request.outputs.merged_at }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: android-release
+          persist-credentials: false
+      - name: Merge time of the pull request, if it releases
+        id: pull_request
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          merged_at=$(android-release/tools/release.py release-merge-time --repository "$GITHUB_REPOSITORY" --commit "$GITHUB_SHA")
+          echo "merged_at=$merged_at" >> "$GITHUB_OUTPUT"
+          if [ -z "$merged_at" ]; then echo "No release: the pull request has no label \`release\` or comes from a fork." >> "$GITHUB_STEP_SUMMARY"; fi
+
   check:
     name: Check
-    # The other jobs need this one, so they are skipped with it. A PR from a fork never releases.
-    if: >-
-      github.event_name == 'pull_request'
-      && github.event.action == 'closed'
-      && github.event.pull_request.merged == true
-      && github.event.pull_request.base.ref == 'main'
-      && github.event.pull_request.head.repo.full_name == github.repository
-      && contains(github.event.pull_request.labels.*.name, 'release')
+    needs: lookup
+    if: needs.lookup.outputs.merged_at != ''
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -66,7 +89,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
@@ -83,6 +106,7 @@ jobs:
     name: Build and sign
     needs: check
     runs-on: ubuntu-latest
+    environment: release # holds the secrets and admits only `main`
     timeout-minutes: 45
     permissions:
       contents: read
@@ -92,7 +116,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          ref: ${{ github.sha }}
           path: app-repository
           fetch-depth: 0 # the version counts the tags
           persist-credentials: false
@@ -147,8 +171,9 @@ jobs:
   # Never runs code of the app: this job may write to the repository and holds the service account.
   publish:
     name: Verify, tag and publish
-    needs: build
+    needs: [lookup, build]
     runs-on: ubuntu-latest
+    environment: release # holds the secrets and admits only `main`
     timeout-minutes: 20
     permissions:
       contents: write # the tag
@@ -161,7 +186,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          ref: ${{ github.sha }}
           path: app-repository
           fetch-depth: 0 # the version counts the tags
           persist-credentials: false
@@ -205,7 +230,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           # PRs merged while this run waited in the queue are not in this bundle.
-          MERGED_AT: ${{ github.event.pull_request.merged_at }}
+          MERGED_AT: ${{ needs.lookup.outputs.merged_at }}
           NOTES_LANGUAGE: ${{ inputs.release_notes_language }}
         run: |
           if ! [[ $NOTES_LANGUAGE =~ ^[A-Za-z0-9-]+$ ]]; then

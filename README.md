@@ -8,13 +8,15 @@ New app? Start with [the first release](docs/first-release.md).
 
 | Job | Task | Secrets | Rights of the token |
 | --- | --- | --- | --- |
+| Look up the pull request | Finds the pull request of the commit and its label | none | read the code and pull requests |
 | Check | Runs the check command of the app on the merge commit | none | read the code |
 | Build and sign | Sets the version, builds and signs the bundle | upload key and its password | read the code |
 | Verify, tag and publish | Verifies the bundle, sets the tag, uploads the bundle; never runs code of the app | service account | write the tag, read pull requests |
 
 If a job fails, the next one does not start.
 
-- **Trigger.** The workflow releases only a pull request that is merged into `main`, has the label `release` and comes from the same repository. Otherwise it skips all jobs.
+- **Trigger.** The workflow releases only a pull request that is merged into `main`, has the label `release` and comes from the same repository. Otherwise it skips the other jobs. It runs on the push to `main` that the merge causes.
+- **Secrets.** They belong in the environment `release` of the app repository, which admits only the branch `main`. A workflow on another branch or in an open pull request cannot read them. A pull request cannot read them after its merge either, so the trigger is the push.
 - **Version.** `versionName` is `YYYY.MM.DD.N` and `versionCode` is `YYMMDDNN`, with the date in Berlin. `N` counts the releases of the day by their tags `vYYYY.MM.DD.N`; it ignores other tags.
 - **Verification.** The package name, the version and the signature of the bundle must match, or the workflow sets no tag and uploads nothing. The last job verifies, because code of the app could manipulate the tools in the build job.
 - **Release notes.** The titles of the pull requests since the last tag, at most 500 characters.
@@ -41,8 +43,7 @@ Add `.github/workflows/release.yml` to the repository of the app:
 name: Release
 
 on:
-  pull_request:
-    types: [closed]
+  push:
     branches: [main]
     # Optional: release only when the pull request changes the app.
     paths: ['android/**', '!**/*.md']
@@ -51,11 +52,6 @@ permissions: {}
 
 jobs:
   release:
-    # The shared workflow checks the same again. Here it keeps other pull requests out of the queue.
-    if: >-
-      github.event.pull_request.merged == true
-      && github.event.pull_request.head.repo.full_name == github.repository
-      && contains(github.event.pull_request.labels.*.name, 'release')
     # One release at a time. The others wait in the order of their merges, and none is cancelled.
     concurrency:
       group: release
@@ -71,11 +67,14 @@ jobs:
       check_command: scripts/check.sh
       upload_key_sha256: <SHA-256 fingerprint of the upload key>
       release_notes_language: en-US
+    # From the environment `release`: GitHub reads them in the job that uses the environment.
     secrets:
       upload_keystore_base64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
       upload_keystore_password: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
       play_service_account_json: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
 ```
+
+Create the environment `release` before the first call, as [the first release](docs/first-release.md#2-store-the-upload-key-as-secrets) shows. If it is missing, GitHub creates it without protection. Store the secrets only there, not as secrets of the repository.
 
 Name the three secrets one by one. Never use `secrets: inherit`.
 
@@ -91,6 +90,8 @@ Name the three secrets one by one. Never use `secrets: inherit`.
 
 | What failed | What to do |
 | --- | --- |
+| Nothing ran, the label was missing | Set the label `release` on the merged pull request and choose "Re-run all jobs" |
+| Look up the pull request | GitHub did not know the pull request of the commit yet. Choose "Re-run all jobs" |
 | Check, Build and sign, or the verification | Nothing is published and no tag exists. For a passing problem, choose "Re-run failed jobs". Otherwise merge a fix with the label `release` |
 | The upload | The tag exists, so its number is used up. Choose "Re-run all jobs": the release gets a new number |
 | "a newer release is already tagged" | An old run cannot repeat after a newer release. Merge again with the label `release` |

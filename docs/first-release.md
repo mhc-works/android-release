@@ -19,12 +19,28 @@ Back up the file and its password off this computer.
 
 ## 2. Store the upload key as secrets
 
-Run this in a clone of the app. Use the secret names that the repository already has.
+The secrets belong in the environment `release`, which admits only the branch `main`. Run this in a clone of the app. It is safe to run the first command twice; if the branch exists already, the second one answers with an error that you can ignore.
 
 ```bash
-base64 -w0 <folder>/upload.jks | gh secret set ANDROID_KEYSTORE_BASE64
-gh secret set ANDROID_KEYSTORE_PASSWORD   # asks for the password
+gh api -X PUT 'repos/{owner}/{repo}/environments/release' \
+  -F 'deployment_branch_policy[protected_branches]=false' -F 'deployment_branch_policy[custom_branch_policies]=true'
+gh api -X POST 'repos/{owner}/{repo}/environments/release/deployment-branch-policies' -f name=main -f type=branch
 ```
+
+This must show `main` and nothing else:
+
+```bash
+gh api 'repos/{owner}/{repo}/environments/release/deployment-branch-policies' --jq '.branch_policies[].name'
+```
+
+Now store the key. Use the secret names that the repository already has.
+
+```bash
+base64 -w0 <folder>/upload.jks | gh secret set ANDROID_KEYSTORE_BASE64 --env release
+gh secret set ANDROID_KEYSTORE_PASSWORD --env release   # asks for the password
+```
+
+If the same names exist as secrets of the repository, delete those after the first release that succeeds. Any workflow on any branch can read them.
 
 Do not store the service account yet. Google Play accepts an upload by a service account only after the first upload by hand.
 
@@ -77,7 +93,7 @@ If the app uses passkeys or app links, copy every SHA-256 fingerprint of the app
 4. Store the key and delete the file:
 
    ```bash
-   gh secret set PLAY_SERVICE_ACCOUNT_JSON < <folder>/play-service-account.json && rm <folder>/play-service-account.json
+   gh secret set PLAY_SERVICE_ACCOUNT_JSON --env release < <folder>/play-service-account.json && rm <folder>/play-service-account.json
    ```
 
 ## 8. Check the result

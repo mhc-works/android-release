@@ -40,25 +40,30 @@ def shell_texts(workflow_text):
 
 class ReleaseWorkflowTest(unittest.TestCase):
     def test_the_jobs_run_one_after_the_other(self):
-        self.assertEqual(list(JOBS), ["check", "build", "publish"])
-        self.assertNotIn("needs:", JOBS["check"])
+        self.assertEqual(list(JOBS), ["lookup", "check", "build", "publish"])
+        self.assertNotIn("needs:", JOBS["lookup"])
+        self.assertIn("    needs: lookup\n", JOBS["check"])
         self.assertIn("    needs: check\n", JOBS["build"])
-        self.assertIn("    needs: build\n", JOBS["publish"])
+        self.assertIn("    needs: [lookup, build]\n", JOBS["publish"])
         for forced_run in ("always()", "cancelled()", "failure()", "continue-on-error"):
             self.assertNotIn(forced_run, RELEASE)
 
-    def test_only_a_merged_labelled_pr_of_the_same_repository_starts_the_first_job(self):
-        condition = re.search(r"(?m)^    if: >-\n((?:      .+\n)+)", JOBS["check"])[1]
-        self.assertEqual([part.strip() for part in condition.split("&&")], [
-            "github.event_name == 'pull_request'",
-            "github.event.action == 'closed'",
-            "github.event.pull_request.merged == true",
-            "github.event.pull_request.base.ref == 'main'",
-            "github.event.pull_request.head.repo.full_name == github.repository",
-            "contains(github.event.pull_request.labels.*.name, 'release')"])
+    def test_only_a_push_to_main_whose_pr_releases_gets_past_the_first_job(self):
+        # tests/test_release_merge_time.py checks which PR releases.
+        self.assertIn("\n    if: github.event_name == 'push' && github.ref == 'refs/heads/main'\n", JOBS["lookup"])
+        self.assertIn("release.py release-merge-time", JOBS["lookup"])
+        self.assertIn("\n    if: needs.lookup.outputs.merged_at != ''\n", JOBS["check"])
+        for job in ("build", "publish"):
+            self.assertNotRegex(JOBS[job], r"(?m)^    if:")
 
-    def test_the_check_job_sees_no_secret(self):
-        self.assertNotIn("secrets", JOBS["check"])
+    def test_exactly_the_jobs_with_secrets_use_the_protected_environment(self):
+        for job, text in JOBS.items():
+            environments = re.findall(r"(?m)^    environment: (\S+)", text)
+            self.assertEqual(environments, ["release"] if secrets_in(text) else [], job)
+
+    def test_the_jobs_before_the_build_see_no_secret(self):
+        for job in ("lookup", "check"):
+            self.assertNotIn("secrets", JOBS[job])
 
     def test_the_build_job_sees_only_the_upload_key_and_only_while_signing(self):
         upload_key_secrets = {"upload_keystore_base64", "upload_keystore_password"}
@@ -80,6 +85,8 @@ class ReleaseWorkflowTest(unittest.TestCase):
 
     def test_only_the_publish_job_may_write(self):
         self.assertIn("\npermissions: {}\n", HEADER)
+        self.assertEqual([line.split(" #")[0] for line in permissions_of(JOBS["lookup"])],
+                         ["      contents: read", "      pull-requests: read"])
         self.assertEqual(permissions_of(JOBS["check"]), ["      contents: read"])
         self.assertEqual(permissions_of(JOBS["build"]), ["      contents: read"])
         self.assertEqual([line.split(" #")[0] for line in permissions_of(JOBS["publish"])],
@@ -125,7 +132,7 @@ class ReleaseWorkflowTest(unittest.TestCase):
         self.assertIn("          tracks: internal\n", step_with(JOBS["publish"], "r0adkll/upload-google-play"))
 
     def test_the_tools_come_from_the_commit_of_the_workflow(self):
-        for job in ("build", "publish"):
+        for job in ("lookup", "build", "publish"):
             checkout = step_with(JOBS[job], "job.workflow_repository")
             self.assertIn("repository: ${{ job.workflow_repository }}", checkout)
             self.assertIn("ref: ${{ job.workflow_sha }}", checkout)
