@@ -104,6 +104,10 @@ class ReleaseWorkflowTest(unittest.TestCase):
         self.assertIn('ANDROID_KEYSTORE_FILE="$RUNNER_TEMP/', signing_step)
         self.assertLess(signing_step.index("trap 'rm -f"), signing_step.index("base64 -d"))
 
+    def test_the_artifact_path_holds_no_input(self):
+        # gradle_directory "." would put "/./" into it, which upload-artifact refuses.
+        self.assertNotIn("inputs.", step_with(JOBS["build"], "actions/upload-artifact"))
+
     def test_the_bundle_is_verified_where_no_code_of_the_app_can_change_the_tools(self):
         self.assertNotIn("check_bundle.py", JOBS["build"])
         self.assertIn("check_bundle.py", JOBS["publish"])

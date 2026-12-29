@@ -120,7 +120,7 @@ def main():
     version_command.add_argument("--date", type=datetime.date.fromisoformat,
                                  help="the day to number (default: today in Europe/Berlin)")
     notes_command = commands.add_parser("notes", help="print the what's new text from the PRs merged since the last tag")
-    notes_command.add_argument("--until", help="ISO time: leave out PRs merged after it (the release's merge commit time)")
+    notes_command.add_argument("--until", help="ISO time: leave out PRs merged after it (the merge time of the release PR)")
     arguments = parser.parse_args()
     if arguments.command == "next-version":
         if not newest_release_tag_is_in_head():

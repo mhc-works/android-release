@@ -26,7 +26,8 @@ start public-tree tools/check_public.py
 start public-commits tools/check_public.py --range HEAD
 start_if_installed gitleaks detect --redact --no-banner
 start_if_installed shellcheck tools/*.sh .githooks/*
-start_if_installed actionlint
+# actionlint 1.7.12 does not know these two fields of GitHub yet.
+start_if_installed actionlint -ignore 'property "workflow_(repository|sha)" is not defined'
 for test_file in tests/test_*.py; do
   start "$(basename "$test_file" .py)" python3 -m unittest "$test_file"
 done

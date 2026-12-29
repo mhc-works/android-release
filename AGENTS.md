@@ -8,7 +8,7 @@ Files, commit messages, issues and pull requests hold no real host name, address
 
 ## Check
 
-Run `tools/check.sh` before every push. Enable the pre-push hook once per clone: `git config core.hooksPath .githooks`. Never skip it with `--no-verify`.
+Run `tools/check.sh` before every push. Enable the hooks once per clone: `git config core.hooksPath .githooks`. Never skip one with `--no-verify`.
 
 ## Rules for the release workflow
 

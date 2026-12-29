@@ -136,10 +136,12 @@ jobs:
           unset KEYSTORE_BASE64
           sh ./gradlew --no-daemon bundleRelease \
             -PreleaseVersionName="$VERSION_NAME" -PreleaseVersionCode="$VERSION_CODE"
+          # upload-artifact refuses a path with "/./", which gradle_directory "." would give.
+          mv "app/build/outputs/bundle/release/$BUNDLE_FILE" "$RUNNER_TEMP/"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ env.BUNDLE_ARTIFACT }}
-          path: app-repository/${{ inputs.gradle_directory }}/app/build/outputs/bundle/release/${{ env.BUNDLE_FILE }}
+          path: ${{ runner.temp }}/${{ env.BUNDLE_FILE }}
           if-no-files-found: error
 
   # Never runs code of the app: this job may write to the repository and holds the service account.
