@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# Last gate before anything leaves this machine. Enable once per clone: git config core.hooksPath .githooks
+exec "$(git rev-parse --show-toplevel)/tools/check.sh"

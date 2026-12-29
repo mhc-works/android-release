@@ -1,0 +1,20 @@
+# Public values tools/check_public.py accepts. Everything else that looks like a host name, an
+# address, an email or a phone number is refused. One entry per line: <host|ip|email|mac|phone> <value>.
+# A host entry covers its subdomains; an ip entry ending in a dot is a prefix.
+# Never add a real private value here: this file is public.
+
+# Licence, sign-off and placeholders
+host gnu.org
+host fsf.org
+host developercertificate.org
+host example.com
+host example.org
+
+# Tooling and services named in files and commits
+host github.com
+host anthropic.com
+host google.com
+host schemas.android.com
+
+# Addresses reserved for documentation (RFC 5737)
+ip 192.0.2.

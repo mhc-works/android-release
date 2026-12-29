@@ -1,0 +1,10 @@
+# Dependabot opens a pull request when an action pinned in .github/workflows has a newer release.
+# It does not cover the two pinned downloads. Raise each together with its SHA-256: bundletool in
+# tools/fetch-bundletool.sh, gitleaks in .github/workflows/ci.yml.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
