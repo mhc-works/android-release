@@ -148,8 +148,10 @@ class EveryWorkflowTest(unittest.TestCase):
                 self.assertRegex(comment, r"^ # v\d+\.\d+\.\d+$", f"{name}: {action} needs its version in a comment")
 
     def test_no_expression_reaches_the_shell_text(self):
-        for name, text in WORKFLOWS.items():
+        action = (ROOT / "review-fix-push" / "action.yml").read_text()
+        for name, text in {**WORKFLOWS, "action.yml": action}.items():
             shell = shell_texts(text)
+            self.assertTrue(shell, name)
             self.assertEqual(len(shell), len(re.findall(r"(?m)^ *(?:- )?run: ", text)), name)
             for command in shell:
                 self.assertNotIn("${{", command, name)

@@ -1,6 +1,6 @@
 # android-release
 
-The shared release workflow of the Android apps of mhc-works. The contract with an app is in `README.md`.
+The shared release workflow of the Android apps of mhc-works, and the shared check `review-fix-push`. The contract with a caller is in `README.md`.
 
 ## This repository is public
 
