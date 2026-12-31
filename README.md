@@ -1,6 +1,6 @@
 # android-release
 
-The shared release workflow of the Android apps of mhc-works. A merged pull request with the label `release` brings the app, checked and signed, to the internal test of Google Play.
+The shared release workflow of the Android apps of mhc-works. A merged pull request with the label `release` brings the app, checked and signed, to the internal test of Google Play. The repository also holds the check [review-fix-push](#the-check-review-fix-push) for every repository of mhc-works.
 
 New app? Start with [the first release](docs/first-release.md).
 
@@ -100,6 +100,41 @@ Name the three secrets one by one. Never use `secrets: inherit`.
 Keep `queue: max`. Without it GitHub keeps only one waiting run, so a third release in a row cancels the second one.
 
 If you merge a new release after a failed upload instead of repeating the run, its notes leave out the titles of the failed release.
+
+## The check review-fix-push
+
+It fails while a pull request changes source code and the skill `/review-fix-push` has not reviewed its newest commit. Make `review-fix-push` a required check of `main`, so that nobody can merge before the review.
+
+- **Marker.** After the review the skill writes a comment on the pull request with the line `<!-- review-fix-push: <full SHA of the newest commit> -->`. It counts only if its author may write to the repository. A new commit needs a new review.
+- **Documentation.** A pull request passes without a review if its newest commit, compared with the default branch, changes only `*.md` files, images (`png`, `jpg`, `jpeg`, `gif`, `svg`, `webp`) under `docs/` in the root, and `LICENSE` in the root. Everything else is source code, also workflows and configuration. For a renamed file the old name counts too. From 300 changed files on, a review is always needed.
+- **Failures.** If GitHub does not answer, the check fails. Run it again.
+
+Add `.github/workflows/review-fix-push.yml` to the repository:
+
+```yaml
+name: review-fix-push
+
+# A comment does not start the check. After the comment, re-run its last run on the commit. No label for this: a label
+# event also starts other workflows of the repository, and a job that they skip counts as passed.
+on: pull_request
+
+permissions:
+  contents: read # the changed files
+  pull-requests: read # the comments
+
+jobs:
+  review-fix-push:
+    name: review-fix-push
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: mhc-works/android-release/review-fix-push@<full commit SHA> # main, YYYY-MM-DD
+```
+
+The check protects against forgetting the review, not against intent:
+
+- Whoever may write to the repository can write the comment without a review.
+- Any pull request, also from a fork, can change this workflow, or add another one with a job of the same name, and so switch the check off. Review every change under `.github/workflows/` yourself.
 
 ## Work on this repository
 

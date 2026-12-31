@@ -1,0 +1,15 @@
+name: review-fix-push
+description: Fails while a pull request with source code has no review by /review-fix-push for its newest commit
+
+# README.md has the rules and a complete caller.
+runs:
+  using: composite
+  steps:
+    # It reads only from the API of GitHub and never runs code of the pull request.
+    - shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        PULL_REQUEST_NUMBER: ${{ github.event.pull_request.number }}
+        HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      run: python3 "$GITHUB_ACTION_PATH/check_review.py"
