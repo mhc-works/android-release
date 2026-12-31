@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Passes when a pull request changes only documentation, or when /review-fix-push has reviewed its newest commit.
 
-action.yml runs it with GITHUB_REPOSITORY, PULL_REQUEST_NUMBER, HEAD_SHA, CHANGED_FILES and GH_TOKEN in the environment.
-The proof of a review is a comment with the marker `<!-- review-fix-push: <head SHA> -->` by an author who may write to
+action.yml runs it with GITHUB_REPOSITORY, PULL_REQUEST_NUMBER, HEAD_SHA, DEFAULT_BRANCH and GH_TOKEN in the environment.
+The proof of a review is a comment with the line `<!-- review-fix-push: <head SHA> -->` by an author who may write to
 the repository. Exits 1 without the proof, and also when GitHub does not answer.
 """
 import os
@@ -15,23 +15,21 @@ from urllib.parse import quote
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from release import read_from_gh  # noqa: E402
 
-REVIEW_MARKER = re.compile(r"<!-- review-fix-push: ([0-9a-f]{40}) -->")
+# A whole line: a writer who quotes a stranger's comment does not prove a review.
+REVIEW_MARKER = re.compile(r"^<!-- review-fix-push: ([0-9a-f]{40}) -->[ \t]*\r?$", re.MULTILINE)
+COMPARE_FILE_LIMIT = 300  # GitHub lists no more files of a comparison
 IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp")
-
-
-def read_every_page(path):
-    pages = read_from_gh("api", "--paginate", "--slurp", f"{path}?per_page=100")
-    return [entry for page in pages for entry in page]
 
 
 def is_documentation(path):
     return path.endswith(".md") or path == "LICENSE" or (path.startswith("docs/") and path.endswith(IMAGE_SUFFIXES))
 
 
-def changes_only_documentation(repository, number, changed_files):
-    files = read_every_page(f"repos/{repository}/pulls/{number}/files")
-    # The API lists at most 3000 files. An incomplete or empty list proves nothing.
-    if not files or len(files) < changed_files:
+def changes_only_documentation(repository, default_branch, head):
+    """GitHub keeps the result at the commit, for every pull request with it. So the commit counts, compared with the
+    default branch, and not the file list of one pull request: that depends on its target and on later pushes."""
+    files = read_from_gh("api", f"repos/{repository}/compare/{quote(default_branch, safe='')}...{head}")["files"]
+    if not files or len(files) >= COMPARE_FILE_LIMIT:  # an empty or cut list proves nothing
         return False
     # The old name counts too: code renamed to .md is a change of code.
     return all(is_documentation(name) for file in files for name in (file["filename"], file.get("previous_filename"))
@@ -50,8 +48,8 @@ def may_write(repository, login):
 
 def reviewed_commits(repository, number):
     """The commits in the markers of authors who may write, oldest comment first. Anyone can comment on a public repo."""
-    markers = [(commit, comment["user"]["login"])
-               for comment in read_every_page(f"repos/{repository}/issues/{number}/comments") if comment["user"]
+    pages = read_from_gh("api", "--paginate", "--slurp", f"repos/{repository}/issues/{number}/comments?per_page=100")
+    markers = [(commit, comment["user"]["login"]) for page in pages for comment in page if comment["user"]
                for commit in REVIEW_MARKER.findall(comment["body"] or "")]
     writers = {login for login in {login for _, login in markers} if may_write(repository, login)}
     return [commit for commit, login in markers if login in writers]
@@ -67,7 +65,7 @@ def main():
     number = os.environ["PULL_REQUEST_NUMBER"]
     head = os.environ["HEAD_SHA"]
     try:
-        if changes_only_documentation(repository, number, int(os.environ["CHANGED_FILES"])):
+        if changes_only_documentation(repository, os.environ["DEFAULT_BRANCH"], head):
             print("Only documentation changes: no review by /review-fix-push needed.")
             return
         reviewed = reviewed_commits(repository, number)

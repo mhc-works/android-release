@@ -19,7 +19,7 @@ specification.loader.exec_module(check_review)
 REPOSITORY = "example/notes"
 HEAD = "a" * 40
 OLDER = "b" * 40
-FILES = f"repos/{REPOSITORY}/pulls/7/files?per_page=100"
+COMPARISON = f"repos/{REPOSITORY}/compare/release%2Fmain...{HEAD}"
 COMMENTS = f"repos/{REPOSITORY}/issues/7/comments?per_page=100"
 CODE = [{"filename": "app/Main.kt"}]
 
@@ -37,22 +37,22 @@ def gh_error(status):
 
 
 class ReviewFixPushTest(unittest.TestCase):
-    def check(self, files, *comment_pages, changed_files=None, answers=()):
+    def check(self, files, *comment_pages, answers=()):
         """Whether the check passes, and what it prints. `answers` replaces answers of GitHub, by path."""
-        github = {FILES: [files], COMMENTS: list(comment_pages) or [[]],
+        github = {COMPARISON: {"files": files}, COMMENTS: list(comment_pages) or [[]],
                   permission_path("writer"): {"permission": "write"}, **dict(answers)}
 
         def gh(command, **options):
             self.assertIn("timeout", options)
             path = command[-1]
-            self.assertEqual("--paginate" in command, path in (FILES, COMMENTS))
+            self.assertEqual("--paginate" in command, path == COMMENTS)
             answer = github[path]
             if isinstance(answer, Exception):
                 raise answer
             return mock.Mock(stdout=json.dumps(answer))
 
         environment = {"GITHUB_REPOSITORY": REPOSITORY, "PULL_REQUEST_NUMBER": "7", "HEAD_SHA": HEAD,
-                       "CHANGED_FILES": str(len(files) if changed_files is None else changed_files)}
+                       "DEFAULT_BRANCH": "release/main"}
         output = io.StringIO()
         with mock.patch("subprocess.run", side_effect=gh), mock.patch("time.sleep"), \
                 mock.patch.dict("os.environ", environment), contextlib.redirect_stdout(output):
@@ -88,9 +88,10 @@ class ReviewFixPushTest(unittest.TestCase):
     def test_code_renamed_to_documentation_is_code(self):
         self.assert_fails([{"filename": "docs/main.md", "previous_filename": "tools/main.py"}])
 
-    def test_an_incomplete_or_empty_file_list_is_code(self):
-        self.assert_fails([{"filename": "README.md"}], changed_files=2)
-        self.assert_fails([], changed_files=0)
+    def test_a_cut_or_empty_file_list_is_code(self):
+        self.assert_passes([{"filename": "README.md"}] * 299)
+        self.assert_fails([{"filename": "README.md"}] * 300)
+        self.assert_fails([])
 
     def test_a_review_of_the_newest_commit_passes(self):
         self.assertIn(HEAD, self.assert_passes(CODE, [comment(HEAD)]))
@@ -119,9 +120,16 @@ class ReviewFixPushTest(unittest.TestCase):
         self.assert_fails(CODE, [comment(HEAD, "helper[bot]")],
                           answers={permission_path("helper%5Bbot%5D"): gh_error(404)})
 
+    def test_only_a_marker_on_its_own_line_counts(self):
+        for body, passes in ((f"<!-- review-fix-push: {HEAD} -->\r\nReviewed.", True),
+                             (f"> <!-- review-fix-push: {HEAD} -->\nWhat is this?", False),
+                             (f"Write <!-- review-fix-push: {HEAD} --> here.", False)):
+            with self.subTest(body):
+                self.assertEqual(self.check(CODE, [{"user": {"login": "writer"}, "body": body}])[0], passes)
+
     def test_a_failure_of_github_fails_the_check(self):
         failures = {"error": gh_error(500), "forbidden": gh_error(403), "timeout": subprocess.TimeoutExpired("gh", 60)}
-        for path in (FILES, COMMENTS, permission_path("writer")):
+        for path in (COMPARISON, COMMENTS, permission_path("writer")):
             for name, failure in failures.items():
                 with self.subTest(path=path, failure=name):
                     self.assertIn("could not read", self.assert_fails(CODE, [comment(HEAD)], answers={path: failure}))

@@ -106,7 +106,7 @@ If you merge a new release after a failed upload instead of repeating the run, i
 It fails while a pull request changes source code and the skill `/review-fix-push` has not reviewed its newest commit. Make `review-fix-push` a required check of `main`, so that nobody can merge before the review.
 
 - **Marker.** After the review the skill writes a comment on the pull request with the line `<!-- review-fix-push: <full SHA of the newest commit> -->`. It counts only if its author may write to the repository. A new commit needs a new review.
-- **Documentation.** A pull request passes without a review if it changes only `*.md` files, images (`png`, `jpg`, `jpeg`, `gif`, `svg`, `webp`) under `docs/` in the root, and `LICENSE` in the root. Everything else is source code, also workflows and configuration. For a renamed file the old name counts too.
+- **Documentation.** A pull request passes without a review if its newest commit, compared with the default branch, changes only `*.md` files, images (`png`, `jpg`, `jpeg`, `gif`, `svg`, `webp`) under `docs/` in the root, and `LICENSE` in the root. Everything else is source code, also workflows and configuration. For a renamed file the old name counts too. From 300 changed files on, a review is always needed.
 - **Failures.** If GitHub does not answer, the check fails. Run it again.
 
 Add `.github/workflows/review-fix-push.yml` to the repository:
@@ -121,7 +121,8 @@ on:
     types: [opened, synchronize, reopened, edited, labeled]
 
 permissions:
-  pull-requests: read # the changed files and the comments
+  contents: read # the changed files
+  pull-requests: read # the comments
 
 jobs:
   review-fix-push:
@@ -135,7 +136,7 @@ jobs:
 The check protects against forgetting the review, not against intent:
 
 - Whoever may write to the repository can write the comment without a review.
-- A pull request from a branch of the repository can change this workflow and so switch the check off. Review a change of that file yourself.
+- Any pull request, also from a fork, can change this workflow, or add another one with a job of the same name, and so switch the check off. Review every change under `.github/workflows/` yourself.
 
 ## Work on this repository
 
