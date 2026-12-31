@@ -114,11 +114,9 @@ Add `.github/workflows/review-fix-push.yml` to the repository:
 ```yaml
 name: review-fix-push
 
-# A comment does not start the check. After the comment, set the label `review-fix-push`: it starts the check again. If
-# the label is already there, remove it first. `edited` covers a changed target branch.
-on:
-  pull_request:
-    types: [opened, synchronize, reopened, edited, labeled]
+# A comment does not start the check. After the comment, re-run its last run on the commit. No label for this: a label
+# event also starts other workflows of the repository, and a job that they skip counts as passed.
+on: pull_request
 
 permissions:
   contents: read # the changed files
